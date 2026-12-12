@@ -4,14 +4,28 @@ from flask_cors import CORS
 from pathlib import Path
 from datetime import date
 from io import BytesIO
+import os
 import sqlite3
 import math
 import secrets
 import re
 import qrcode
 
+configured_origins = os.environ.get("CORS_ORIGINS")
+if configured_origins:
+    allowed_origins = [
+        origin.strip().rstrip("/")
+        for origin in configured_origins.split(",")
+        if origin.strip()
+    ]
+else:
+    allowed_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
 app = Flask(__name__)
-CORS(app)
+CORS(app, resources={r"/api/*": {"origins": allowed_origins}})
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "database" / "expiryguard.db"

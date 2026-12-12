@@ -17,7 +17,9 @@ import {
 import { Html5QrcodeScanner } from "html5-qrcode";
 import "./App.css";
 
-const API = "http://127.0.0.1:5000/api";
+const API = (
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api"
+).replace(/\/+$/, "");
 
 async function api(path, options = {}) {
   const response = await fetch(`${API}${path}`, {

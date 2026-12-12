@@ -14,3 +14,13 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## API configuration
+
+Set `VITE_API_URL` to the backend API base URL when building for deployment, for example:
+
+```text
+VITE_API_URL=https://api.example.com/api
+```
+
+If it is not set, the frontend uses `http://localhost:5000/api` for local development. Configure the backend's `CORS_ORIGINS` environment variable with the deployed frontend origin, such as `https://expiryguard.example.com`. Multiple allowed origins can be comma-separated. The backend defaults to the local Vite development origins.
