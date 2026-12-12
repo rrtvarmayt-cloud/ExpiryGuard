@@ -24,3 +24,7 @@ VITE_API_URL=https://api.example.com/api
 ```
 
 If it is not set, the frontend uses `http://localhost:5000/api` for local development. Configure the backend's `CORS_ORIGINS` environment variable with the deployed frontend origin, such as `https://expiryguard.example.com`. Multiple allowed origins can be comma-separated. The backend defaults to the local Vite development origins.
+
+## Backend deployment on Render
+
+Attach a persistent disk mounted at `/var/data`, then set `DATABASE_PATH=/var/data/expiryguard.db`. To retain an existing local database, copy that database file onto the mounted disk at this path before starting the service; the local database is not bundled with deployments. Set the backend root directory to `backend` and use `gunicorn app:app` as the start command.

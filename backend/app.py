@@ -1,4 +1,5 @@
 
+from contextlib import contextmanager
 from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 from pathlib import Path
@@ -28,7 +29,29 @@ app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": allowed_origins}})
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = BASE_DIR / "database" / "expiryguard.db"
+
+
+def resolve_database_path():
+    configured_path = os.environ.get("DATABASE_PATH")
+    is_render = (
+        os.environ.get("RENDER", "").strip().lower() in {"1", "true", "yes"}
+        or bool(os.environ.get("RENDER_SERVICE_ID"))
+    )
+
+    if configured_path:
+        db_path = Path(configured_path).expanduser()
+    elif is_render:
+        db_path = Path("/var/data/expiryguard.db")
+    else:
+        db_path = BASE_DIR / "database" / "expiryguard.db"
+
+    if not db_path.is_absolute():
+        raise ValueError("DATABASE_PATH must be an absolute path")
+
+    return db_path.resolve()
+
+
+DB_PATH = resolve_database_path()
 
 
 # --------------------------------------------------
@@ -36,14 +59,81 @@ DB_PATH = BASE_DIR / "database" / "expiryguard.db"
 # --------------------------------------------------
 
 def get_db():
+    os.makedirs(DB_PATH.parent, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
+@contextmanager
+def database_transaction():
+    connection = get_db()
+    try:
+        with connection as conn:
+            yield conn
+    finally:
+        close = getattr(connection, "close", None)
+        if close is not None:
+            close()
+
+
 def initialize_database():
-    with get_db() as conn:
+    with database_transaction() as conn:
+        has_existing_tables = conn.execute("""
+            SELECT 1
+            FROM sqlite_master
+            WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+            LIMIT 1
+        """).fetchone() is not None
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS product_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                batch_number TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 0,
+                price REAL NOT NULL DEFAULT 0,
+                expiry_date TEXT NOT NULL,
+                qr_token TEXT NOT NULL UNIQUE,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (product_id)
+                    REFERENCES products(id),
+                UNIQUE(product_id, batch_number)
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS discount_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                min_days INTEGER NOT NULL,
+                max_days INTEGER NOT NULL,
+                discount_percent REAL NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sales (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                batch_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit_price REAL NOT NULL,
+                sold_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (batch_id)
+                    REFERENCES product_batches(id)
+            )
+        """)
+
         conn.execute("""
             CREATE TABLE IF NOT EXISTS app_settings (
                 setting_key TEXT PRIMARY KEY,
@@ -94,6 +184,19 @@ def initialize_database():
                 (setting_key, setting_value)
                 VALUES (?, ?)
             """, (key, value))
+
+        if not has_existing_tables and conn.execute(
+            "SELECT COUNT(*) FROM discount_rules"
+        ).fetchone()[0] == 0:
+            conn.executemany("""
+                INSERT INTO discount_rules (
+                    min_days, max_days, discount_percent
+                )
+                VALUES (?, ?, ?)
+            """, [(3, 5, 10), (1, 2, 20), (0, 0, 30)])
+
+
+initialize_database()
 
 
 def get_settings(conn):
@@ -950,8 +1053,6 @@ def update_app_settings():
 # --------------------------------------------------
 
 if __name__ == "__main__":
-    initialize_database()
-
     print("ExpiryGuard upgraded backend starting...")
     app.run(
         host="127.0.0.1",

@@ -1,19 +1,48 @@
 import sqlite3
 import shutil
 import secrets
+import os
 from pathlib import Path
 from datetime import datetime
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = BASE_DIR / "database" / "expiryguard.db"
-BACKUP_PATH = BASE_DIR / "database" / (
+
+
+def resolve_database_path():
+    configured_path = os.environ.get("DATABASE_PATH")
+    is_render = (
+        os.environ.get("RENDER", "").strip().lower() in {"1", "true", "yes"}
+        or bool(os.environ.get("RENDER_SERVICE_ID"))
+    )
+
+    if configured_path:
+        db_path = Path(configured_path).expanduser()
+    elif is_render:
+        db_path = Path("/var/data/expiryguard.db")
+    else:
+        db_path = BASE_DIR / "database" / "expiryguard.db"
+
+    if not db_path.is_absolute():
+        raise ValueError("DATABASE_PATH must be an absolute path")
+
+    return db_path.resolve()
+
+
+DB_PATH = resolve_database_path()
+BACKUP_PATH = DB_PATH.with_name(
     f"expiryguard_before_migration_{datetime.now():%Y%m%d_%H%M%S}.db"
 )
 
 
 def migrate():
-    if not DB_PATH.exists():
-        raise FileNotFoundError(f"Database not found: {DB_PATH}")
+    os.makedirs(DB_PATH.parent, exist_ok=True)
+
+    if not DB_PATH.exists() or DB_PATH.stat().st_size == 0:
+        from app import initialize_database
+
+        initialize_database()
+        print(f"No existing database found. Initialized a fresh schema at {DB_PATH}.")
+        return
 
     # Create an additional database backup.
     shutil.copy2(DB_PATH, BACKUP_PATH)
